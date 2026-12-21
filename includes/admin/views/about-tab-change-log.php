@@ -11,6 +11,18 @@ if ( ! defined( 'ABSPATH' ) ) {
 	<div class="row">
 		<div>
 			<div class="about-body">
+				<h1>What's New In 6.4.4</h1>
+				<h3>6.4.4 includes a security patch. Here is the detail:</h3>
+				<ul style="padding-left: 3em; list-style-type: disc;">
+					<li>Security: Patched unauthenticated stored cross-site scripting in ticket messages and client replies by stripping id, class and data attributes from client HTML before it is stored and displayed.</li>
+				</ul>
+			</div>
+		</div>
+	</div>
+
+	<div class="row">
+		<div>
+			<div class="about-body">
 				<h1>What's New In 6.4.3</h1>
 				<h3>6.4.3 includes a security patch. Here is the detail:</h3>
 				<ul style="padding-left: 3em; list-style-type: disc;">

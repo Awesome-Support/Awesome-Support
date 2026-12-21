@@ -35,5 +35,5 @@ do_action( 'wpas_backend_history_content_after', $row->ID ); ?>
 		$x_content = __( '%s ago', 'awesome-support' );
 	?>
 	<span class="wpas-action-author"><?php echo esc_html( $user_name ); ?>, <em class='wpas-time'><?php printf( esc_html( $x_content ), esc_attr( $date ) ); ?></em></span>
-	<div class="wpas-action-details"><?php echo wp_kses_post( $content ); ?></div>
+	<div class="wpas-action-details"><?php echo wpas_kses_ticket_content_for_display( $content, (int) $row->post_author ); ?></div>
 </td>

@@ -108,7 +108,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 */
 	do_action( 'wpas_backend_reply_content_before', $row->ID );
 
-	echo wp_kses( $content, wp_kses_allowed_html( 'post' ) );
+	echo wpas_kses_ticket_content_for_display( $content, (int) $row->post_author );
 
 	/**
 	 * wpas_backend_reply_content_after hook

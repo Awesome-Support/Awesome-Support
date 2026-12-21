@@ -70,6 +70,132 @@ function wpas_remove_select2_class_token( $class_attribute ) {
 }
 
 /**
+ * KSES allowlist for ticket content submitted by untrusted users (clients).
+ *
+ * Based on wp_kses_allowed_html( 'post' ) but without id, class, or data-* attributes,
+ * which lets stored HTML mimic WordPress admin markup (for example tagsdiv) and execute
+ * scripts when an agent opens a ticket.
+ *
+ * @since 6.4.4
+ *
+ * @return array
+ */
+function wpas_get_kses_allowed_html_user_ticket_content() {
+	static $allowed = null;
+
+	if ( null !== $allowed ) {
+		return $allowed;
+	}
+
+	$allowed = wp_kses_allowed_html( 'post' );
+
+	foreach ( $allowed as $tag => $attrs ) {
+		if ( ! is_array( $attrs ) ) {
+			continue;
+		}
+
+		unset( $allowed[ $tag ]['id'], $allowed[ $tag ]['class'] );
+
+		foreach ( array_keys( $allowed[ $tag ] ) as $attr ) {
+			if ( 0 === strpos( $attr, 'data-' ) ) {
+				unset( $allowed[ $tag ][ $attr ] );
+			}
+		}
+	}
+
+	/**
+	 * Filter the HTML allowlist used for client ticket messages and replies.
+	 *
+	 * @since 6.4.4
+	 *
+	 * @param array $allowed Tag => attribute allowlist.
+	 */
+	$allowed = apply_filters( 'wpas_user_ticket_content_allowed_html', $allowed );
+
+	return $allowed;
+}
+
+/**
+ * Sanitize HTML from a client ticket message or reply before it is stored or printed.
+ *
+ * @since 6.4.4
+ *
+ * @param string $content Raw HTML.
+ * @return string
+ */
+function wpas_kses_user_ticket_content( $content ) {
+	if ( ! is_string( $content ) || '' === $content ) {
+		return is_string( $content ) ? $content : '';
+	}
+
+	$content = wp_kses( $content, wpas_get_kses_allowed_html_user_ticket_content() );
+
+	return wpas_strip_select2_control_markup( $content );
+}
+
+/**
+ * Whether ticket HTML from a given author must use the client allowlist.
+ *
+ * @since 6.4.4
+ *
+ * @param int $author_id Post author user ID.
+ * @return bool
+ */
+function wpas_ticket_content_requires_user_kses( $author_id ) {
+	$author_id = (int) $author_id;
+
+	if ( $author_id < 1 ) {
+		return true;
+	}
+
+	return ! user_can( $author_id, 'edit_ticket' );
+}
+
+/**
+ * Sanitize ticket or reply HTML for display according to the author's role.
+ *
+ * @since 6.4.4
+ *
+ * @param string $content   HTML (usually after the_content filters).
+ * @param int    $author_id Post author user ID.
+ * @return string
+ */
+function wpas_kses_ticket_content_for_display( $content, $author_id = 0 ) {
+	if ( ! is_string( $content ) ) {
+		return '';
+	}
+
+	if ( wpas_ticket_content_requires_user_kses( $author_id ) ) {
+		return wpas_kses_user_ticket_content( $content );
+	}
+
+	return wp_kses( $content, wp_kses_allowed_html( 'post' ) );
+}
+
+/**
+ * Sanitize ticket or reply HTML before database storage according to the author.
+ *
+ * @since 6.4.4
+ *
+ * @param string $content   Raw HTML.
+ * @param int    $author_id Post author user ID.
+ * @return string
+ */
+function wpas_kses_ticket_content_for_storage( $content, $author_id = 0 ) {
+	if ( ! is_string( $content ) ) {
+		return '';
+	}
+
+	if ( wpas_ticket_content_requires_user_kses( $author_id ) ) {
+		return wpas_kses_user_ticket_content( $content );
+	}
+
+	$content = wp_kses( $content, wp_kses_allowed_html( 'post' ) );
+
+	return wpas_strip_select2_control_markup( $content );
+}
+
+/**
  * Strip Select2 control markup without a DOM extension.
  *
  * @param string $content Ticket or reply HTML.
@@ -197,7 +323,15 @@ function wpas_sanitize_ticket_content_controls( $data ) {
 	}
 
 	if ( isset( $data['post_content'] ) && is_string( $data['post_content'] ) ) {
-		$data['post_content'] = wpas_strip_select2_control_markup( $data['post_content'] );
+		$author_id = isset( $data['post_author'] ) ? (int) $data['post_author'] : 0;
+
+		// Agents editing in wp-admin may update client-owned tickets with richer HTML.
+		if ( is_admin() && current_user_can( 'edit_ticket' ) ) {
+			$data['post_content'] = wp_kses( $data['post_content'], wp_kses_allowed_html( 'post' ) );
+			$data['post_content'] = wpas_strip_select2_control_markup( $data['post_content'] );
+		} else {
+			$data['post_content'] = wpas_kses_ticket_content_for_storage( $data['post_content'], $author_id );
+		}
 	}
 
 	return $data;
@@ -215,7 +349,7 @@ add_filter( 'the_content', 'wpas_strip_select2_control_markup', 9 );
 function wpas_open_ticket( $data ) {
 		
 	$title   			= isset( $data['title'] ) ? wp_strip_all_tags( $data['title'] ) : false;
-	$content 			= isset( $data['message'] ) ? wp_kses( $data['message'], wp_kses_allowed_html( 'post' ) ) : false;
+	$content 			= isset( $data['message'] ) ? wpas_kses_user_ticket_content( $data['message'] ) : false;
 	$bypass_pre_checks  = isset( $data['bypass_pre_checks'] ) ? boolval(wp_kses( $data['bypass_pre_checks'], false ) ) : false;  // Bypass pre-submission filter checks?
 
 	/**
@@ -917,7 +1051,7 @@ function wpas_new_reply_submission( $data ) {
 	if ( ! empty( $data['wpas_user_reply'] ) && apply_filters( 'wpas_user_can_reply_ticket', true, $parent_id ) ) {
 
 		/* Sanitize the data */
-		$data = array( 'post_content' => wp_kses( $data['wpas_user_reply'], wp_kses_allowed_html( 'post' ) ) );
+		$data = array( 'post_content' => wpas_kses_user_ticket_content( $data['wpas_user_reply'] ) );
 
 		/* Add the reply */
 		$reply_id = wpas_add_reply( $data, $parent_id );
@@ -989,7 +1123,7 @@ function wpas_edit_reply( $reply_id = null, $content = '' ) {
 		if ( isset( $_POST['reply_content'] ) ) {
 			// phpcs:ignore WordPress.Security.NonceVerification.Missing
 			$reply = isset($_POST['reply_content'] ) ? wp_kses_post( wp_unslash( $_POST['reply_content'] ) ) : "";
-			$content = wp_kses( $reply, wp_kses_allowed_html( 'post' ) );
+			$content = $reply;
 		} else {
 			return false;
 		}
@@ -1009,6 +1143,9 @@ function wpas_edit_reply( $reply_id = null, $content = '' ) {
 	{		
 		return false;
 	}
+
+	$content = wpas_kses_ticket_content_for_storage( $content, (int) $original_reply->post_author );
+
 	$data = apply_filters(
 		'wpas_edit_reply_data', array(
 			'ID'             => $reply_id,
@@ -2302,11 +2439,11 @@ function wpas_edit_ticket_content() {
 
 		if ( is_wp_error( $updated_post_id ) ) {
 			$response['message'] = $updated_post_id->get_error_messages();
-			$response['content'] = $original_content->post_content;
+			$response['content'] = wpas_kses_ticket_content_for_display( apply_filters( 'the_content', $original_content->post_content ), (int) $original_content->post_author );
 		} else {
 			$response['code']    = 200;
 			$response['message'] = __( 'You have successfully edited content!', 'awesome-support' );
-			$response['content'] = $content;
+			$response['content'] = wpas_kses_ticket_content_for_display( apply_filters( 'the_content', $content ), (int) $original_content->post_author );
 			/**
 			 * Log the edits to ticket
 			 */
@@ -2315,7 +2452,7 @@ function wpas_edit_ticket_content() {
 	} else {
 		$response['code']    = 404;
 		$response['message'] = __( 'Nothing has been updated. You have same content as before..', 'awesome-support' );
-		$response['content'] = $original_content->post_content;
+		$response['content'] = wpas_kses_ticket_content_for_display( apply_filters( 'the_content', $original_content->post_content ), (int) $original_content->post_author );
 	}
 
 	wp_send_json( $response );

@@ -216,7 +216,7 @@ class WPAS_Editor_Ajax {
 			die();
 		}
 
-		echo wp_kses_post(apply_filters( 'the_content',  $post->post_content ));
+		echo wpas_kses_ticket_content_for_display( apply_filters( 'the_content', $post->post_content ), (int) $post->post_author );
 		die();
 	}
 
