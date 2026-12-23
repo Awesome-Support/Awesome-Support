@@ -50,6 +50,10 @@ class WPAS_File_Upload {
 			require_once WPAS_PATH . 'includes/file-uploader/settings-file-upload.php';
 		}
 
+		// Keep ticket upload folders closed to direct HTTP access even if new uploads are disabled.
+		add_action( 'admin_init', array( $this, 'secure_attachment_htaccess_files' ), 10 );
+		add_action( 'init', array( $this, 'secure_attachment_root_htaccess' ), 20 );
+
 		if ( ! $this->can_attach_files() ) {
 			return;
 		}
@@ -143,10 +147,6 @@ class WPAS_File_Upload {
 		add_action( 'wpas_open_ticket_after',			array( $this, 'wpas_open_ticket_after' ), 11, 2 );
 
 		add_action( 'wpas_after_close_ticket',			array( $this, 'wpas_maybe_delete_attachments_after_close_ticket' ), 11, 3 );
-
-		// One-time fix for .htaccess files containing 'Deny from all'
-		add_action( 'admin_init', array( $this, 'fix_htaccess_files_once' ), 10 );
-
 
 	}
 
@@ -776,7 +776,7 @@ class WPAS_File_Upload {
 			$parent    = get_post( $attachment->post_parent ); // Get the parent. It can be a ticket or a ticket reply
 			$parent_id = empty( $parent->post_parent ) ? $parent->ID : $parent->post_parent;
 
-			if ( true !== wpas_can_view_ticket( $parent_id ) ) {
+			if ( true !== wpas_is_ticket_visible( $parent_id ) ) {
 				wp_die( esc_html__( 'You are not allowed to view this attachment', 'awesome-support' ) );
 			}
 
@@ -965,6 +965,124 @@ class WPAS_File_Upload {
 	}
 
 	/**
+	 * Default .htaccess contents that block direct HTTP access to ticket files.
+	 *
+	 * Files are served only through the gated ?wpas-attachment= endpoint.
+	 *
+	 * @since 6.4.4
+	 *
+	 * @return string
+	 */
+	protected function get_attachment_htaccess_contents() {
+
+		if ( boolval( wpas_get_option( 'unmask_attachment_links', false ) ) ) {
+			$fallback = 'Options -Indexes';
+		} else {
+			$fallback = "Options -Indexes\n<IfModule mod_authz_core.c>\nRequire all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\nDeny from all\n</IfModule>";
+		}
+
+		$filecontents = wpas_get_option( 'htaccess_contents_for_attachment_folders', $fallback );
+
+		if ( empty( $filecontents ) || 'Options -Indexes' === trim( $filecontents ) ) {
+			$filecontents = $fallback;
+		}
+
+		return $filecontents;
+	}
+
+	/**
+	 * Whether an existing .htaccess file still uses the old unprotected default.
+	 *
+	 * @since 6.4.4
+	 *
+	 * @param string $contents Current file contents.
+	 * @return bool
+	 */
+	protected function attachment_htaccess_needs_upgrade( $contents ) {
+
+		$normalized = strtolower( trim( (string) $contents ) );
+
+		if ( '' === $normalized || 'options -indexes' === $normalized ) {
+			return true;
+		}
+
+		return false;
+	}
+
+	/**
+	 * Write a deny rule in the awesome-support upload root.
+	 *
+	 * @since 6.4.4
+	 *
+	 * @return void
+	 */
+	public function secure_attachment_root_htaccess() {
+
+		$upload_dir = wp_upload_dir();
+
+		if ( empty( $upload_dir['basedir'] ) ) {
+			return;
+		}
+
+		$root = trailingslashit( $upload_dir['basedir'] ) . 'awesome-support';
+
+		if ( ! is_dir( $root ) ) {
+			return;
+		}
+
+		$this->write_attachment_htaccess( $root, false );
+	}
+
+	/**
+	 * Write or upgrade the .htaccess file for a ticket upload directory.
+	 *
+	 * @since 6.4.4
+	 *
+	 * @param string $dir           Directory path.
+	 * @param bool   $upgrade_weak  Whether to replace the old Options -Indexes default.
+	 * @return void
+	 */
+	protected function write_attachment_htaccess( $dir, $upgrade_weak = true ) {
+
+		global $wp_filesystem;
+
+		if ( empty( $wp_filesystem ) ) {
+			require_once ABSPATH . 'wp-admin/includes/file.php';
+			WP_Filesystem();
+		}
+
+		if ( empty( $this->wp_upload_dir ) || ! is_array( $this->wp_upload_dir ) || empty( $this->wp_upload_dir['basedir'] ) ) {
+			$this->wp_upload_dir = wp_upload_dir();
+		}
+
+		$allowed_base = ! empty( $this->wp_upload_dir['basedir'] ) ? $this->wp_upload_dir['basedir'] : '';
+
+		if ( empty( $allowed_base ) || 0 !== strpos( $dir, $allowed_base ) ) {
+			return;
+		}
+
+		if ( ! $wp_filesystem || ! $wp_filesystem->is_writable( $dir ) ) {
+			return;
+		}
+
+		$filename     = trailingslashit( $dir ) . '.htaccess';
+		$filecontents = $this->get_attachment_htaccess_contents();
+		$should_write = ! file_exists( $filename );
+
+		if ( ! $should_write && $upgrade_weak && file_exists( $filename ) ) {
+			$current      = $wp_filesystem->get_contents( $filename );
+			$should_write = $this->attachment_htaccess_needs_upgrade( $current );
+		}
+
+		if ( $should_write ) {
+			$result = $wp_filesystem->put_contents( $filename, $filecontents, FS_CHMOD_FILE );
+			if ( false === $result ) {
+				wpas_write_log( 'file-uploader', 'unable to write .htaccess file to folder ' . $dir );
+			}
+		}
+	}
+
+	/**
 	 * Protects an upload directory by adding an .htaccess file
 	 *
 	 * @since 3.1.7
@@ -983,12 +1101,6 @@ class WPAS_File_Upload {
 			WP_Filesystem();
 		}
 
-		// SECURITY FIX: Check if user is authenticated before protecting directories
-		if ( ! is_user_logged_in() ) {
-			wpas_write_log('file-uploader', 'Security: Unauthorized access attempt to protect upload directory: ' . $dir );
-			return;
-		}
-		
 		// SECURITY FIX: Validate directory path to prevent directory traversal
 		if ( empty( $this->wp_upload_dir ) || ! is_array( $this->wp_upload_dir ) || empty( $this->wp_upload_dir['basedir'] ) ) {
 			wpas_write_log( 'file-uploader', 'Security: wp_upload_dir is not initialized properly.');
@@ -1006,27 +1118,8 @@ class WPAS_File_Upload {
 			return;
 		}
 
-		//Process Unauthenticated Sensitive Information Exposure Through Unprotected Directory with htaccess
-		if ( $wp_filesystem->is_writable($dir) ) {
-
-			$filename = $dir . '/.htaccess';
-
-			$filecontents = wpas_get_option( 'htaccess_contents_for_attachment_folders', 'Options -Indexes' ) ;
-			if ( empty( $filecontents ) ) {
-				$filecontents = 'Options -Indexes' ;
-			}
-
-			if ( ! file_exists( $filename ) ) {
-				$result = $wp_filesystem->put_contents($filename, $filecontents, FS_CHMOD_FILE);
-				if ( $result === false ) {
-					wpas_write_log('file-uploader','unable to write .htaccess file to folder ' . $dir ) ;
-				}
-			}
-		} else {
-			// folder isn't writable so no point in attempting to do it...
-			// log the error in our log files instead...
-			wpas_write_log('file-uploader','The folder ' . $dir . ' is not writable.  So we are unable to write a .htaccess file to this folder' ) ;
-		}
+		$this->write_attachment_htaccess( $dir, true );
+		$this->secure_attachment_root_htaccess();
 
 		//Process Unauthenticated Sensitive Information Exposure Through Unprotected Directory with index
 		if ( $wp_filesystem->is_writable($dir) ) {
@@ -1068,82 +1161,55 @@ class WPAS_File_Upload {
 	}
 
 	/**
-	 * One-time fix for .htaccess files containing 'Deny from all'
-	 * 
-	 * This function runs once to fix all .htaccess files containing 'Deny from all'
-	 * in the attachment folders of all existing tickets.
-	 * It replaces the content with the content defined in the options.
+	 * Upgrade existing ticket upload folders that still allow direct file access.
 	 *
-	 * @since 1.0.0
+	 * @since 6.4.4
 	 * @return void
 	 */
-	public function fix_htaccess_files_once() {
+	public function secure_attachment_htaccess_files() {
 
-		// Check if the fix has already been performed
-		$fix_done = get_option( 'wpas_htaccess_deny_all_fixed', false );
-		
-		if ( $fix_done ) {
+		if ( get_option( 'wpas_htaccess_direct_access_denied', false ) ) {
 			return;
 		}
 
-		global $wp_filesystem;
-
-		// Initialize the filesystem
-		if ( empty( $wp_filesystem ) ) {
-			require_once( ABSPATH . '/wp-admin/includes/file.php' );
-			WP_Filesystem();
+		if ( ! current_user_can( 'administer_awesome_support' ) && ! current_user_can( 'manage_options' ) ) {
+			return;
 		}
 
-		// Get the correct content for .htaccess files
-		$filecontents = wpas_get_option( 'htaccess_contents_for_attachment_folders', 'Options -Indexes' );
-		if ( empty( $filecontents ) ) {
-			$filecontents = 'Options -Indexes';
-		}
+		$this->secure_attachment_root_htaccess();
 
-		// Get all tickets
-		$tickets = get_posts( array(
-			'post_type'      => 'ticket',
-			'post_status'    => 'any',
-			'posts_per_page' => -1,
-			'fields'         => 'ids',
-		) );
+		$tickets = get_posts(
+			array(
+				'post_type'      => 'ticket',
+				'post_status'    => 'any',
+				'posts_per_page' => -1,
+				'fields'         => 'ids',
+			)
+		);
 
 		$upload_dir = wp_upload_dir();
-		$base_dir = $upload_dir['basedir'];
-		$fixed_count = 0;
+		$base_dir   = $upload_dir['basedir'];
 
-		// Loop through all tickets
 		foreach ( $tickets as $ticket_id ) {
-			
-			// Calculate the attachment folder name (same method as in set_upload_dir)
 			$ticket_id_encode = md5( $ticket_id . NONCE_SALT );
-			$ticket_dir = $base_dir . '/awesome-support/ticket_' . $ticket_id_encode;
-			$htaccess_file = $ticket_dir . '/.htaccess';
+			$ticket_dir       = $base_dir . '/awesome-support/ticket_' . $ticket_id_encode;
 
-			// Check if the .htaccess file exists
-			if ( file_exists( $htaccess_file ) ) {
-				
-				// Read the current content
-				$current_content = $wp_filesystem->get_contents( $htaccess_file );
-				
-				// Check if the file contains 'Deny from all' (case insensitive)
-				if ( $current_content !== false && stripos( $current_content, 'Deny from all' ) !== false ) {
-					
-					// Replace the content with the new content
-					$result = $wp_filesystem->put_contents( $htaccess_file, $filecontents, FS_CHMOD_FILE );
-					
-					if ( $result !== false ) {
-						$fixed_count++;
-						wpas_write_log( 'file-uploader', '.htaccess file fixed for ticket #' . $ticket_id . ' (' . $htaccess_file . ')' );
-					} else {
-						wpas_write_log( 'file-uploader', 'Unable to fix .htaccess file for ticket #' . $ticket_id . ' (' . $htaccess_file . ')' );
-					}
-				}
+			if ( is_dir( $ticket_dir ) ) {
+				$this->write_attachment_htaccess( $ticket_dir, true );
 			}
 		}
 
-		// Mark the fix as completed
-		update_option( 'wpas_htaccess_deny_all_fixed', true );
+		update_option( 'wpas_htaccess_direct_access_denied', true );
+	}
+
+	/**
+	 * Kept for backward compatibility with older hooks.
+	 *
+	 * @since 6.4.4
+	 * @return void
+	 */
+	public function fix_htaccess_files_once() {
+		$this->secure_attachment_htaccess_files();
 	}
 
 	/**

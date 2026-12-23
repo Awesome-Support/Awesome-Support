@@ -668,6 +668,271 @@ function wpas_is_ticket_visible( $post_id ) {
 }
 
 /**
+ * Resolve the ticket ID that owns an attachment.
+ *
+ * Attachments may be attached directly to a ticket or to a reply/history item.
+ *
+ * @since 6.4.4
+ *
+ * @param int|WP_Post $attachment Attachment ID or post object.
+ * @return int Ticket ID, or 0 if the attachment is not a ticket file.
+ */
+function wpas_get_ticket_id_from_attachment( $attachment ) {
+
+	$attachment = get_post( $attachment );
+
+	if ( ! $attachment || 'attachment' !== $attachment->post_type || empty( $attachment->post_parent ) ) {
+		return 0;
+	}
+
+	$parent = get_post( (int) $attachment->post_parent );
+
+	if ( ! $parent ) {
+		return 0;
+	}
+
+	if ( 'ticket' === $parent->post_type ) {
+		return (int) $parent->ID;
+	}
+
+	if ( in_array( $parent->post_type, array( 'ticket_reply', 'ticket_history', 'ticket_note' ), true ) ) {
+		return (int) $parent->post_parent;
+	}
+
+	return 0;
+}
+
+/**
+ * Whether the current user may read a ticket attachment.
+ *
+ * @since 6.4.4
+ *
+ * @param int|WP_Post $attachment Attachment ID or post object.
+ * @return bool
+ */
+function wpas_can_view_ticket_attachment( $attachment ) {
+
+	$ticket_id = wpas_get_ticket_id_from_attachment( $attachment );
+
+	if ( $ticket_id < 1 ) {
+		return false;
+	}
+
+	return wpas_is_ticket_visible( $ticket_id );
+}
+
+/**
+ * Gated download URL for a ticket attachment.
+ *
+ * @since 6.4.4
+ *
+ * @param int $attachment_id Attachment ID.
+ * @return string
+ */
+function wpas_get_attachment_download_url( $attachment_id ) {
+	return add_query_arg( array( 'wpas-attachment' => (int) $attachment_id ), home_url( '/' ) );
+}
+
+/**
+ * Replace direct file URLs in a REST attachment payload with the gated endpoint.
+ *
+ * @since 6.4.4
+ *
+ * @param array $data          REST attachment data.
+ * @param int   $attachment_id Attachment ID.
+ * @return array
+ */
+function wpas_mask_ticket_attachment_rest_data( $data, $attachment_id ) {
+
+	if ( ! is_array( $data ) ) {
+		return $data;
+	}
+
+	$download_url = wpas_get_attachment_download_url( $attachment_id );
+
+	$data['download_url'] = $download_url;
+	$data['source_url']   = $download_url;
+
+	if ( isset( $data['guid'] ) ) {
+		if ( is_array( $data['guid'] ) ) {
+			if ( isset( $data['guid']['rendered'] ) ) {
+				$data['guid']['rendered'] = $download_url;
+			}
+			if ( isset( $data['guid']['raw'] ) ) {
+				$data['guid']['raw'] = $download_url;
+			}
+		} else {
+			$data['guid'] = $download_url;
+		}
+	}
+
+	if ( isset( $data['link'] ) ) {
+		$data['link'] = $download_url;
+	}
+
+	if ( ! empty( $data['media_details']['sizes'] ) && is_array( $data['media_details']['sizes'] ) ) {
+		foreach ( $data['media_details']['sizes'] as $size => $details ) {
+			if ( is_array( $details ) ) {
+				$data['media_details']['sizes'][ $size ]['source_url'] = $download_url;
+			}
+		}
+	}
+
+	return $data;
+}
+
+/**
+ * Hide ticket attachments from the core media REST endpoint unless the
+ * current user can view the parent ticket.
+ *
+ * @since 6.4.4
+ *
+ * @param WP_REST_Response|WP_Error $response Response object.
+ * @param WP_Post                   $post     Attachment post.
+ * @param WP_REST_Request           $request  Request object.
+ * @return WP_REST_Response|WP_Error
+ */
+function wpas_rest_prepare_ticket_attachment( $response, $post, $request ) {
+
+	$ticket_id = wpas_get_ticket_id_from_attachment( $post );
+
+	if ( $ticket_id < 1 ) {
+		return $response;
+	}
+
+	if ( ! wpas_is_ticket_visible( $ticket_id ) ) {
+		// WP_REST_Attachments_Controller always expects a WP_REST_Response here.
+		return rest_ensure_response( array( 'id' => (int) $post->ID ) );
+	}
+
+	if ( $response instanceof WP_REST_Response ) {
+		$response->set_data( wpas_mask_ticket_attachment_rest_data( $response->get_data(), (int) $post->ID ) );
+	}
+
+	return $response;
+}
+add_filter( 'rest_prepare_attachment', 'wpas_rest_prepare_ticket_attachment', 10, 3 );
+
+/**
+ * Block direct REST reads of a ticket attachment the current user cannot view.
+ *
+ * @since 6.4.4
+ *
+ * @param mixed           $response Current response.
+ * @param array           $handler  Route handler.
+ * @param WP_REST_Request $request  Request object.
+ * @return mixed
+ */
+function wpas_rest_block_unauthorized_ticket_attachment( $response, $handler, $request ) {
+
+	if ( ! empty( $response ) ) {
+		return $response;
+	}
+
+	if ( ! in_array( $request->get_method(), array( 'GET', 'HEAD' ), true ) ) {
+		return $response;
+	}
+
+	$route = $request->get_route();
+
+	if ( ! preg_match( '#^/(?:wp/v2/media|wpas-api/v1/attachments)/(?P<id>\d+)$#', $route, $matches ) ) {
+		return $response;
+	}
+
+	$attachment_id = (int) $matches['id'];
+	$ticket_id     = wpas_get_ticket_id_from_attachment( $attachment_id );
+
+	if ( $ticket_id < 1 || wpas_is_ticket_visible( $ticket_id ) ) {
+		return $response;
+	}
+
+	return new WP_Error(
+		'rest_forbidden',
+		__( 'Sorry, you are not allowed to view this attachment.', 'awesome-support' ),
+		array( 'status' => rest_authorization_required_code() )
+	);
+}
+add_filter( 'rest_request_before_callbacks', 'wpas_rest_block_unauthorized_ticket_attachment', 10, 3 );
+
+/**
+ * Drop unauthorized ticket attachments from REST media collections.
+ *
+ * @since 6.4.4
+ *
+ * @param WP_REST_Response|WP_HTTP_Response|WP_Error|mixed $response Response object.
+ * @param array                                            $handler  Route handler.
+ * @param WP_REST_Request                                  $request  Request object.
+ * @return mixed
+ */
+function wpas_rest_filter_ticket_attachment_collection( $response, $handler, $request ) {
+
+	if ( ! $response instanceof WP_REST_Response ) {
+		return $response;
+	}
+
+	$route = $request->get_route();
+
+	if ( ! preg_match( '#^/wp/v2/media/?$#', $route ) && ! preg_match( '#/attachments/?$#', $route ) ) {
+		return $response;
+	}
+
+	$data = $response->get_data();
+
+	if ( ! is_array( $data ) ) {
+		return $response;
+	}
+
+	$filtered = array();
+
+	foreach ( $data as $item ) {
+		if ( is_wp_error( $item ) ) {
+			continue;
+		}
+
+		if ( ! is_array( $item ) || empty( $item['id'] ) ) {
+			$filtered[] = $item;
+			continue;
+		}
+
+		$ticket_id = wpas_get_ticket_id_from_attachment( (int) $item['id'] );
+
+		if ( $ticket_id > 0 && ! wpas_is_ticket_visible( $ticket_id ) ) {
+			continue;
+		}
+
+		$filtered[] = $item;
+	}
+
+	$response->set_data( $filtered );
+
+	return $response;
+}
+add_filter( 'rest_request_after_callbacks', 'wpas_rest_filter_ticket_attachment_collection', 10, 3 );
+
+/**
+ * Serve ticket attachment URLs through the gated download endpoint.
+ *
+ * @since 6.4.4
+ *
+ * @param string $url           Attachment URL.
+ * @param int    $attachment_id Attachment ID.
+ * @return string
+ */
+function wpas_mask_ticket_attachment_url( $url, $attachment_id ) {
+
+	if ( boolval( wpas_get_option( 'unmask_attachment_links', false ) ) ) {
+		return $url;
+	}
+
+	if ( wpas_get_ticket_id_from_attachment( $attachment_id ) ) {
+		return wpas_get_attachment_download_url( $attachment_id );
+	}
+
+	return $url;
+}
+add_filter( 'wp_get_attachment_url', 'wpas_mask_ticket_attachment_url', 10, 2 );
+
+/**
  * Check if user can see all tickets
  *
  * @global object $current_user

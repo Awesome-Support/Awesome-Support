@@ -110,7 +110,7 @@ function wpas_core_settings_advanced( $def ) {
 					'name'    => __( '.htaccess Contents', 'awesome-support' ),
 					'id'      => 'htaccess_contents_for_attachment_folders',
 					'type'    => 'textarea',
-					'desc'    => __( 'The contents of your ticket uploads folder can be protected by an htaccess file on apache servers. <br />If this is left empty then the value of <b>options -Indexes</b> is automatically added to the file to prevent others from browsing the directory. <br />Add to this only if you are a super-duper apache server expert! <br /> No technical support is available for modifications to this setting!', 'awesome-support' )
+					'desc'    => __( 'The contents of your ticket uploads folder can be protected by an htaccess file on apache servers. <br />If this is left empty, direct HTTP access is denied and files are served only through the plugin download endpoint. <br />Add to this only if you are a super-duper apache server expert! <br /> No technical support is available for modifications to this setting!', 'awesome-support' )
 				),
 				
 				array(

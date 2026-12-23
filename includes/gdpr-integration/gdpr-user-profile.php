@@ -612,7 +612,7 @@ class WPAS_GDPR_User_Profile {
 		
 		if ( $wp_filesystem->is_writable($dir) ) {
 
-			$filecontents = 'Options -Indexes';
+			$filecontents = "Options -Indexes\n<IfModule mod_authz_core.c>\nRequire all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\nDeny from all\n</IfModule>";
 			$filename     = trailingslashit( $dir ) . '.htaccess';
 
 			if ( ! file_exists( $filename ) ) {
