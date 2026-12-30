@@ -20,7 +20,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 	printf(
 		'<div class="wpas-main-ticket-message" id="wpas-main-ticket-message">%s</div>',
-		wp_kses_post( apply_filters( 'the_content', $post->post_content ) )
+		wpas_kses_ticket_content_for_display( apply_filters( 'the_content', $post->post_content ), (int) $post->post_author )
 	);
 
 	/**

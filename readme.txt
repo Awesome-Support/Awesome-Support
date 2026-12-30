@@ -5,7 +5,7 @@ Tags: helpdesk,ticket system,support,tickets,support ticket
 Requires at least: 5.6
 Requires PHP: 7.4
 Tested up to: 7.1
-Stable tag: 6.4.3
+Stable tag: 6.4.4
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -292,10 +292,17 @@ There are several factors that can influence e-mail notifications delivery. Plea
 
 == Changelog ==
 
+= 6.4.4 =
+
+* Security
+  * Patched unauthenticated stored cross-site scripting in ticket messages and client replies by stripping id, class and data attributes from client HTML before it is stored and displayed.
+  * Hardened ticket/reply content against plugin script controls (Magnific, Featherlight, ThickBox, reply editor, Select2): expanded strip on save/render, no thickbox class or unsafe link titles in stored HTML, safer admin-popup and admin-reply JS, display sanitizer on ticket-origin.
+  * Fixed unauthenticated enumeration and download of ticket attachments through the REST API by enforcing ticket view permissions and serving files only through the gated download endpoint.
+
 = 6.4.3 =
 
 * Security
-	* Fixed unauthenticated disclosure of ticket titles, opening messages and client names through RSS/Atom feeds and oEmbed.
+  * Fixed unauthenticated disclosure of ticket titles, opening messages and client names through RSS/Atom feeds and oEmbed.
   * Fixed missing authorization that allowed a Subscriber or higher to delete arbitrary content.
   * Patched unauthenticated stored cross-site scripting in ticket and reply content through the Select2 data-placeholder attribute.
 

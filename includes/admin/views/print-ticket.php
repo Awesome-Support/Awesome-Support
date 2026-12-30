@@ -68,7 +68,7 @@ if ( ! defined( 'ABSPATH' ) ) {
         <tr>
             <td>
                 <?php 
-					echo wp_kses_post( wpas_strip_select2_control_markup( $ticket->post_content ) );
+					echo wpas_kses_ticket_content_for_display( $ticket->post_content, (int) $ticket->post_author );
                 ?>
                 <div class="wpas-print-ticket-attachments">
                     <?php do_action( 'wpas_backend_reply_content_after_with_image', $ticket->ID ); ?>
@@ -117,7 +117,7 @@ if ( ! defined( 'ABSPATH' ) ) {
                     </tr>
                     <tr>
                         <td>
-                            <?php echo wp_kses_post( wpas_strip_select2_control_markup( $reply->post_content ) ); ?>
+                            <?php echo wpas_kses_ticket_content_for_display( $reply->post_content, (int) $reply->post_author ); ?>
                         </td>
                     </tr>
                 </table>
@@ -140,7 +140,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
                                 do_action( 'wpas_backend_reply_content_before', $reply->ID );
 
-                                echo wp_kses( $content, wp_kses_allowed_html( 'post' ) );
+                                echo wpas_kses_ticket_content_for_display( $content, (int) $reply->post_author );
 
                             ?>
                             <div class="wpas-print-ticket-attachments">

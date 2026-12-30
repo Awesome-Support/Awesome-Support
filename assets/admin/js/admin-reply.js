@@ -1,12 +1,33 @@
 (function ($) {
 	"use strict";
 
+	/**
+	 * Resolve data-origin to a reply node. Plugin controls use an ID selector only
+	 * (e.g. #wpas-reply-123). Never pass arbitrary strings to $() — that parses HTML.
+	 *
+	 * @param {string} origin data-origin attribute value.
+	 * @return {jQuery}
+	 */
+	function wpasReplyNodeFromOrigin(origin) {
+		if (typeof origin !== 'string') {
+			return $();
+		}
+
+		origin = origin.trim();
+
+		if (!/^#[A-Za-z][\w-]*$/.test(origin)) {
+			return $();
+		}
+
+		return $(document).find(origin);
+	}
+
 	$(function () {
 
 		var data, btnEdit, btnDelete, btnCancel, btnSave, editorRow, replyId, editorId, reply, controls;
 
-		btnEdit = $('.wpas-edit');
-		btnDelete = $('.wpas-delete');
+		btnEdit = $('.wpas-ticket-controls .wpas-edit');
+		btnDelete = $('.wpas-ticket-controls .wpas-delete');
 		btnCancel = $('.wpas-editcancel');
 		editorRow = $('.wpas-editor');
 
@@ -31,7 +52,12 @@
 				controls = $(this).parents('.wpas-ticket-controls');
 				replyId = $(this).data('replyid');
 				editorId = $(this).data('wysiwygid');
-				reply = $($(this).data('origin'));
+				reply = wpasReplyNodeFromOrigin($(this).data('origin'));
+
+				if (!reply.length) {
+					return;
+				}
+
 				btnSave = $('#wpas-edit-submit-' + replyId);
 
 				// Update the UI

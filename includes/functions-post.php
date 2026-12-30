@@ -41,12 +41,164 @@ add_action( 'wpas_ticket_after_saved', 'wpas_clean_ticketcount_cache' );
  * @return string[]
  */
 function wpas_select2_control_attributes() {
+	return wpas_ticket_content_control_attributes();
+}
+
+/**
+ * Known data-* hooks tied to past XSS issues (documentation and compatibility).
+ *
+ * Stripping removes every data-* attribute except names returned by
+ * wpas_ticket_content_permitted_data_attributes(), not only this list.
+ *
+ * @return string[]
+ */
+function wpas_ticket_content_control_attributes() {
 	return array(
 		'data-capability',
 		'data-placeholder',
 		'data-allowclear',
 		'data-allow-clear',
+		'data-featherlight',
+		'data-win_type',
+		'data-win_src',
+		'data-window_class',
+		'data-ajax_params',
+		'data-origin',
 	);
+}
+
+/**
+ * data-* attribute names that may remain on stored ticket/reply HTML.
+ *
+ * Default is empty: all other data-* attributes are removed when content is
+ * sanitized for storage or display. Extensions that must preserve a specific
+ * attribute should add it here via the filter.
+ *
+ * @since 6.4.4
+ *
+ * @return string[] Lowercase attribute names, for example array( 'data-foo' ).
+ */
+function wpas_ticket_content_permitted_data_attributes() {
+	$permitted = array();
+
+	/**
+	 * Filter data-* attributes allowed on ticket and reply HTML.
+	 *
+	 * @since 6.4.4
+	 *
+	 * @param string[] $permitted Lowercase data attribute names.
+	 */
+	$permitted = apply_filters( 'wpas_ticket_content_permitted_data_attributes', $permitted );
+
+	if ( ! is_array( $permitted ) ) {
+		return array();
+	}
+
+	$normalized = array();
+
+	foreach ( $permitted as $name ) {
+		$name = strtolower( (string) $name );
+
+		if ( preg_match( '/^data-[a-z0-9_.:-]+$/', $name ) ) {
+			$normalized[ $name ] = true;
+		}
+	}
+
+	return array_keys( $normalized );
+}
+
+/**
+ * Remove non-permitted data-* attributes from a DOM node.
+ *
+ * @since 6.4.4
+ *
+ * @param DOMElement $node Element node.
+ * @return void
+ */
+function wpas_remove_ticket_content_data_attributes_from_node( DOMElement $node ) {
+	$permitted = array_fill_keys( wpas_ticket_content_permitted_data_attributes(), true );
+
+	foreach ( iterator_to_array( $node->attributes ) as $attribute ) {
+		$name = strtolower( $attribute->name );
+
+		if ( 0 !== strpos( $name, 'data-' ) ) {
+			continue;
+		}
+
+		if ( isset( $permitted[ $name ] ) ) {
+			continue;
+		}
+
+		$node->removeAttribute( $attribute->name );
+	}
+}
+
+/**
+ * Class tokens that opt stored HTML into plugin admin/front scripts.
+ *
+ * @return string[]
+ */
+function wpas_ticket_content_control_class_tokens() {
+	return array(
+		'wpas-select2',
+		'wpas_win_link',
+		'mfp_window',
+		'wpas-edit',
+		'wpas-delete',
+		'thickbox',
+		'wp-dialog',
+	);
+}
+
+/**
+ * Whether a stored anchor title may be passed to a script that interprets HTML.
+ *
+ * Ticket sanitizer now removes all title attributes on anchors; kept for BC.
+ *
+ * @param string $title Raw title attribute value.
+ * @return bool
+ */
+function wpas_ticket_anchor_title_is_unsafe( $title ) {
+	if ( ! is_string( $title ) || '' === $title ) {
+		return false;
+	}
+
+	return (bool) preg_match( '/<|&lt;|onerror|javascript:/i', $title );
+}
+
+/**
+ * Remove plugin script control class tokens from a class attribute.
+ *
+ * @param string $class_attribute Raw class attribute.
+ * @return string
+ */
+function wpas_remove_ticket_content_control_class_tokens( $class_attribute ) {
+	$forbidden = array_map(
+		'strtolower',
+		wpas_ticket_content_control_class_tokens()
+	);
+
+	$class_attribute = html_entity_decode(
+		(string) $class_attribute,
+		ENT_QUOTES | ENT_HTML5,
+		'UTF-8'
+	);
+
+	$classes = preg_split(
+		'/\s+/',
+		$class_attribute,
+		-1,
+		PREG_SPLIT_NO_EMPTY
+	);
+
+	$classes = array_filter(
+		$classes,
+		static function ( $class ) use ( $forbidden ) {
+			return ! in_array( strtolower( $class ), $forbidden, true );
+		}
+	);
+
+	return implode( ' ', $classes );
 }
 
 /**
@@ -56,17 +208,220 @@ function wpas_select2_control_attributes() {
  * @return string
  */
 function wpas_remove_select2_class_token( $class_attribute ) {
-	$classes = preg_split( '/\s+/', (string) $class_attribute, -1, PREG_SPLIT_NO_EMPTY );
-	$classes = array_values(
-		array_filter(
-			$classes,
-			static function ( $class ) {
-				return 0 !== strcasecmp( $class, 'wpas-select2' );
-			}
-		)
-	);
+	return wpas_remove_ticket_content_control_class_tokens( $class_attribute );
+}
 
-	return implode( ' ', $classes );
+/**
+ * Whether ticket HTML may contain plugin script control markup.
+ *
+ * @param string $content HTML fragment.
+ * @return bool
+ */
+function wpas_ticket_content_has_script_controls( $content ) {
+	if ( ! is_string( $content ) || '' === $content ) {
+		return false;
+	}
+
+	return (bool) preg_match(
+		'/\s(?:data-[a-z0-9_.:-]+|class|title)\s*=/i',
+		$content
+	);
+}
+
+/**
+ * Whether ticket HTML still carries hooks that must not reach the admin/front UI.
+ *
+ * Used after regex fallback when DOM is unavailable.
+ *
+ * @since 6.4.4
+ *
+ * @param string $content HTML fragment.
+ * @return bool
+ */
+function wpas_ticket_content_has_forbidden_script_hooks( $content ) {
+	if ( ! is_string( $content ) || '' === $content ) {
+		return false;
+	}
+
+	$permitted = array_fill_keys( wpas_ticket_content_permitted_data_attributes(), true );
+
+	if ( preg_match_all( '/\s(data-[a-z0-9_.:-]+)\s*=/i', $content, $data_matches, PREG_SET_ORDER ) ) {
+		foreach ( $data_matches as $match ) {
+			if ( ! isset( $permitted[ strtolower( $match[1] ) ] ) ) {
+				return true;
+			}
+		}
+	}
+
+	$forbidden = wpas_ticket_content_control_class_tokens();
+
+	if ( preg_match_all(
+		'/\sclass\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s"\'=<>]+))/i',
+		$content,
+		$class_matches,
+		PREG_SET_ORDER
+	) ) {
+		foreach ( $class_matches as $row ) {
+			$raw = '' !== $row[1] ? $row[1] : ( '' !== $row[2] ? $row[2] : $row[3] );
+			$raw = html_entity_decode( $raw, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+
+			foreach ( $forbidden as $token ) {
+				if ( preg_match( '/\b' . preg_quote( $token, '/' ) . '\b/i', $raw ) ) {
+					return true;
+				}
+			}
+		}
+	}
+
+	return false;
+}
+
+/**
+ * Apply the strict client KSES allowlist when fallback sanitization is insufficient.
+ *
+ * @since 6.4.4
+ *
+ * @param string $content HTML fragment.
+ * @return string
+ */
+function wpas_ticket_content_strict_neutralize( $content ) {
+	if ( ! is_string( $content ) || '' === $content ) {
+		return is_string( $content ) ? $content : '';
+	}
+
+	return wp_kses( $content, wpas_get_kses_allowed_html_user_ticket_content() );
+}
+
+/**
+ * KSES allowlist for ticket content submitted by untrusted users (clients).
+ *
+ * Based on wp_kses_allowed_html( 'post' ) but without id, class, or data-* attributes,
+ * which lets stored HTML mimic WordPress admin markup (for example tagsdiv) and execute
+ * scripts when an agent opens a ticket.
+ *
+ * @since 6.4.4
+ *
+ * @return array
+ */
+function wpas_get_kses_allowed_html_user_ticket_content() {
+	static $allowed = null;
+
+	if ( null !== $allowed ) {
+		return $allowed;
+	}
+
+	$allowed = wp_kses_allowed_html( 'post' );
+
+	foreach ( $allowed as $tag => $attrs ) {
+		if ( ! is_array( $attrs ) ) {
+			continue;
+		}
+
+		unset( $allowed[ $tag ]['id'], $allowed[ $tag ]['class'] );
+
+		if ( 'a' === $tag ) {
+			unset( $allowed[ $tag ]['title'] );
+		}
+
+		foreach ( array_keys( $allowed[ $tag ] ) as $attr ) {
+			if ( 0 === strpos( $attr, 'data-' ) ) {
+				unset( $allowed[ $tag ][ $attr ] );
+			}
+		}
+	}
+
+	/**
+	 * Filter the HTML allowlist used for client ticket messages and replies.
+	 *
+	 * @since 6.4.4
+	 *
+	 * @param array $allowed Tag => attribute allowlist.
+	 */
+	$allowed = apply_filters( 'wpas_user_ticket_content_allowed_html', $allowed );
+
+	return $allowed;
+}
+
+/**
+ * Sanitize HTML from a client ticket message or reply before it is stored or printed.
+ *
+ * @since 6.4.4
+ *
+ * @param string $content Raw HTML.
+ * @return string
+ */
+function wpas_kses_user_ticket_content( $content ) {
+	if ( ! is_string( $content ) || '' === $content ) {
+		return is_string( $content ) ? $content : '';
+	}
+
+	$content = wp_kses( $content, wpas_get_kses_allowed_html_user_ticket_content() );
+
+	return wpas_strip_ticket_script_control_markup( $content );
+}
+
+/**
+ * Whether ticket HTML from a given author must use the client allowlist.
+ *
+ * @since 6.4.4
+ *
+ * @param int $author_id Post author user ID.
+ * @return bool
+ */
+function wpas_ticket_content_requires_user_kses( $author_id ) {
+	$author_id = (int) $author_id;
+
+	if ( $author_id < 1 ) {
+		return true;
+	}
+
+	return ! user_can( $author_id, 'edit_ticket' );
+}
+
+/**
+ * Sanitize ticket or reply HTML for display according to the author's role.
+ *
+ * @since 6.4.4
+ *
+ * @param string $content   HTML (usually after the_content filters).
+ * @param int    $author_id Post author user ID.
+ * @return string
+ */
+function wpas_kses_ticket_content_for_display( $content, $author_id = 0 ) {
+	if ( ! is_string( $content ) ) {
+		return '';
+	}
+
+	if ( wpas_ticket_content_requires_user_kses( $author_id ) ) {
+		return wpas_kses_user_ticket_content( $content );
+	}
+
+	$content = wp_kses( $content, wp_kses_allowed_html( 'post' ) );
+
+	return wpas_strip_ticket_script_control_markup( $content );
+}
+
+/**
+ * Sanitize ticket or reply HTML before database storage according to the author.
+ *
+ * @since 6.4.4
+ *
+ * @param string $content   Raw HTML.
+ * @param int    $author_id Post author user ID.
+ * @return string
+ */
+function wpas_kses_ticket_content_for_storage( $content, $author_id = 0 ) {
+	if ( ! is_string( $content ) ) {
+		return '';
+	}
+
+	if ( wpas_ticket_content_requires_user_kses( $author_id ) ) {
+		return wpas_kses_user_ticket_content( $content );
+	}
+
+	$content = wp_kses( $content, wp_kses_allowed_html( 'post' ) );
+
+	return wpas_strip_ticket_script_control_markup( $content );
 }
 
 /**
@@ -76,16 +431,36 @@ function wpas_remove_select2_class_token( $class_attribute ) {
  * @return string
  */
 function wpas_strip_select2_control_markup_regex( $content ) {
-	$content = preg_replace(
-		'/\s+data-(?:capability|placeholder|allow-?clear)\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]+)/i',
-		'',
+	return wpas_strip_ticket_script_control_markup_regex( $content );
+}
+
+/**
+ * Strip plugin script control markup without a DOM extension.
+ *
+ * @param string $content Ticket or reply HTML.
+ * @return string
+ */
+function wpas_strip_ticket_script_control_markup_regex( $content ) {
+	$permitted = array_fill_keys( wpas_ticket_content_permitted_data_attributes(), true );
+
+	$content = preg_replace_callback(
+		'/\s+(data-[a-z0-9_.:-]+)\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]+)/i',
+		static function ( $matches ) use ( $permitted ) {
+			$name = strtolower( $matches[1] );
+
+			if ( isset( $permitted[ $name ] ) ) {
+				return $matches[0];
+			}
+
+			return '';
+		},
 		$content
 	);
 
 	$content = preg_replace_callback(
 		'/(\sclass\s*=\s*)([\'"])(.*?)\2/i',
 		static function ( $matches ) {
-			$classes = wpas_remove_select2_class_token( $matches[3] );
+			$classes = wpas_remove_ticket_content_control_class_tokens( $matches[3] );
 
 			if ( '' === $classes ) {
 				return '';
@@ -96,31 +471,48 @@ function wpas_strip_select2_control_markup_regex( $content ) {
 		$content
 	);
 
+	$content = preg_replace_callback(
+		'/<a\b[^>]*>/i',
+		static function ( $matches ) {
+			return preg_replace(
+				'/\s+title\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]+)/i',
+				'',
+				$matches[0]
+			);
+		},
+		$content
+	);
+
+	if ( wpas_ticket_content_has_forbidden_script_hooks( $content ) ) {
+		$content = wpas_ticket_content_strict_neutralize( $content );
+	}
+
 	return is_string( $content ) ? $content : '';
 }
 
 /**
- * Keep ticket and reply HTML from being treated as a plugin Select2 control.
+ * Keep ticket and reply HTML from being treated as a plugin admin/front script control.
  *
- * wp_kses( 'post' ) keeps div, class and data-* attributes. Admin scripts then
- * initialize every .wpas-select2 and Select2 reads data-placeholder as markup.
- * User content must not be able to opt into that behavior. Formatting such as
- * paragraphs, links and lists is left untouched.
+ * wp_kses( 'post' ) keeps class and data-* attributes. Bundled scripts bind delegates on
+ * those hooks (Select2, Magnific, Featherlight, reply editor, etc.). User content must
+ * not opt into that behaviour.
+ *
+ * @since 6.4.3 Select2-only stripping; expanded in 6.4.4.
  *
  * @param string $content Ticket or reply HTML.
  * @return string
  */
-function wpas_strip_select2_control_markup( $content ) {
+function wpas_strip_ticket_script_control_markup( $content ) {
 	if ( ! is_string( $content ) || '' === $content ) {
 		return $content;
 	}
 
-	if ( ! preg_match( '/wpas-select2|data-capability|data-placeholder|data-allow-?clear/i', $content ) ) {
+	if ( ! wpas_ticket_content_has_script_controls( $content ) ) {
 		return $content;
 	}
 
 	if ( ! class_exists( 'DOMDocument' ) ) {
-		return wpas_strip_select2_control_markup_regex( $content );
+		return wpas_strip_ticket_script_control_markup_regex( $content );
 	}
 
 	$dom      = new DOMDocument();
@@ -135,14 +527,14 @@ function wpas_strip_select2_control_markup( $content ) {
 	libxml_use_internal_errors( $previous );
 
 	if ( ! $loaded ) {
-		return wpas_strip_select2_control_markup_regex( $content );
+		return wpas_strip_ticket_script_control_markup_regex( $content );
 	}
 
 	$xpath = new DOMXPath( $dom );
 	$nodes = $xpath->query( '//*' );
 
 	if ( false === $nodes ) {
-		return wpas_strip_select2_control_markup_regex( $content );
+		return wpas_strip_ticket_script_control_markup_regex( $content );
 	}
 
 	foreach ( $nodes as $node ) {
@@ -150,14 +542,10 @@ function wpas_strip_select2_control_markup( $content ) {
 			continue;
 		}
 
-		foreach ( wpas_select2_control_attributes() as $attribute ) {
-			if ( $node->hasAttribute( $attribute ) ) {
-				$node->removeAttribute( $attribute );
-			}
-		}
+		wpas_remove_ticket_content_data_attributes_from_node( $node );
 
 		if ( $node->hasAttribute( 'class' ) ) {
-			$classes = wpas_remove_select2_class_token( $node->getAttribute( 'class' ) );
+			$classes = wpas_remove_ticket_content_control_class_tokens( $node->getAttribute( 'class' ) );
 
 			if ( '' === $classes ) {
 				$node->removeAttribute( 'class' );
@@ -165,12 +553,16 @@ function wpas_strip_select2_control_markup( $content ) {
 				$node->setAttribute( 'class', $classes );
 			}
 		}
+
+		if ( 'a' === strtolower( $node->nodeName ) && $node->hasAttribute( 'title' ) ) {
+			$node->removeAttribute( 'title' );
+		}
 	}
 
 	$roots = $xpath->query( '//*[@id="' . $root_id . '"]' );
 
 	if ( ! $roots || 0 === $roots->length ) {
-		return wpas_strip_select2_control_markup_regex( $content );
+		return wpas_strip_ticket_script_control_markup_regex( $content );
 	}
 
 	$clean = '';
@@ -180,6 +572,14 @@ function wpas_strip_select2_control_markup( $content ) {
 	}
 
 	return $clean;
+}
+
+/**
+ * @param string $content Ticket or reply HTML.
+ * @return string
+ */
+function wpas_strip_select2_control_markup( $content ) {
+	return wpas_strip_ticket_script_control_markup( $content );
 }
 
 add_filter( 'wp_insert_post_data', 'wpas_sanitize_ticket_content_controls', 100, 1 );
@@ -197,7 +597,15 @@ function wpas_sanitize_ticket_content_controls( $data ) {
 	}
 
 	if ( isset( $data['post_content'] ) && is_string( $data['post_content'] ) ) {
-		$data['post_content'] = wpas_strip_select2_control_markup( $data['post_content'] );
+		$author_id = isset( $data['post_author'] ) ? (int) $data['post_author'] : 0;
+
+		// Agents editing in wp-admin may update client-owned tickets with richer HTML.
+		if ( is_admin() && current_user_can( 'edit_ticket' ) ) {
+			$data['post_content'] = wp_kses( $data['post_content'], wp_kses_allowed_html( 'post' ) );
+			$data['post_content'] = wpas_strip_ticket_script_control_markup( $data['post_content'] );
+		} else {
+			$data['post_content'] = wpas_kses_ticket_content_for_storage( $data['post_content'], $author_id );
+		}
 	}
 
 	return $data;
@@ -215,7 +623,7 @@ add_filter( 'the_content', 'wpas_strip_select2_control_markup', 9 );
 function wpas_open_ticket( $data ) {
 		
 	$title   			= isset( $data['title'] ) ? wp_strip_all_tags( $data['title'] ) : false;
-	$content 			= isset( $data['message'] ) ? wp_kses( $data['message'], wp_kses_allowed_html( 'post' ) ) : false;
+	$content 			= isset( $data['message'] ) ? wpas_kses_user_ticket_content( $data['message'] ) : false;
 	$bypass_pre_checks  = isset( $data['bypass_pre_checks'] ) ? boolval(wp_kses( $data['bypass_pre_checks'], false ) ) : false;  // Bypass pre-submission filter checks?
 
 	/**
@@ -917,7 +1325,7 @@ function wpas_new_reply_submission( $data ) {
 	if ( ! empty( $data['wpas_user_reply'] ) && apply_filters( 'wpas_user_can_reply_ticket', true, $parent_id ) ) {
 
 		/* Sanitize the data */
-		$data = array( 'post_content' => wp_kses( $data['wpas_user_reply'], wp_kses_allowed_html( 'post' ) ) );
+		$data = array( 'post_content' => wpas_kses_user_ticket_content( $data['wpas_user_reply'] ) );
 
 		/* Add the reply */
 		$reply_id = wpas_add_reply( $data, $parent_id );
@@ -989,7 +1397,7 @@ function wpas_edit_reply( $reply_id = null, $content = '' ) {
 		if ( isset( $_POST['reply_content'] ) ) {
 			// phpcs:ignore WordPress.Security.NonceVerification.Missing
 			$reply = isset($_POST['reply_content'] ) ? wp_kses_post( wp_unslash( $_POST['reply_content'] ) ) : "";
-			$content = wp_kses( $reply, wp_kses_allowed_html( 'post' ) );
+			$content = $reply;
 		} else {
 			return false;
 		}
@@ -1009,6 +1417,9 @@ function wpas_edit_reply( $reply_id = null, $content = '' ) {
 	{		
 		return false;
 	}
+
+	$content = wpas_kses_ticket_content_for_storage( $content, (int) $original_reply->post_author );
+
 	$data = apply_filters(
 		'wpas_edit_reply_data', array(
 			'ID'             => $reply_id,
@@ -2302,11 +2713,11 @@ function wpas_edit_ticket_content() {
 
 		if ( is_wp_error( $updated_post_id ) ) {
 			$response['message'] = $updated_post_id->get_error_messages();
-			$response['content'] = $original_content->post_content;
+			$response['content'] = wpas_kses_ticket_content_for_display( apply_filters( 'the_content', $original_content->post_content ), (int) $original_content->post_author );
 		} else {
 			$response['code']    = 200;
 			$response['message'] = __( 'You have successfully edited content!', 'awesome-support' );
-			$response['content'] = $content;
+			$response['content'] = wpas_kses_ticket_content_for_display( apply_filters( 'the_content', $content ), (int) $original_content->post_author );
 			/**
 			 * Log the edits to ticket
 			 */
@@ -2315,7 +2726,7 @@ function wpas_edit_ticket_content() {
 	} else {
 		$response['code']    = 404;
 		$response['message'] = __( 'Nothing has been updated. You have same content as before..', 'awesome-support' );
-		$response['content'] = $original_content->post_content;
+		$response['content'] = wpas_kses_ticket_content_for_display( apply_filters( 'the_content', $original_content->post_content ), (int) $original_content->post_author );
 	}
 
 	wp_send_json( $response );

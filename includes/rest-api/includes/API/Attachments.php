@@ -36,6 +36,28 @@ class Attachments extends WP_REST_Attachments_Controller {
 	}
 
 	/**
+	 * Checks if a ticket attachment can be read by the current user.
+	 *
+	 * WordPress treats inherit attachments as readable when the parent ticket
+	 * status is public. Ticket files must follow the same gate as tickets.
+	 *
+	 * @since 6.4.4
+	 *
+	 * @param \WP_Post $post Attachment post.
+	 * @return bool Whether the attachment can be read.
+	 */
+	public function check_read_permission( $post ) {
+
+		if ( ! $post instanceof \WP_Post || 'attachment' !== $post->post_type ) {
+			return false;
+		}
+
+		$allowed = wpas_can_view_ticket_attachment( $post );
+
+		return (bool) apply_filters( 'wpas_api_check_attachment_read_permission', $allowed, $post, $this );
+	}
+
+	/**
 	 * Checks if a given request has access to create an attachment.
 	 *
 	 * @since 4.7.0
@@ -86,16 +108,10 @@ class Attachments extends WP_REST_Attachments_Controller {
 	 */
 	public function prepare_item_for_response( $item, $request ) {
 		$response = parent::prepare_item_for_response( $item, $request );
-		$data = $response->get_data();
+		$data     = $response->get_data();
 
-		// Same logic as class-file-uploader.php lines 1228-1234
-		if ( false === boolval( wpas_get_option( 'unmask_attachment_links', false ) ) ) {
-			$data['download_url'] = add_query_arg( array( 'wpas-attachment' => $data['id'] ), home_url() );
-		} else {
-			$data['download_url'] = $data['source_url'];
-		}
+		$response->set_data( wpas_mask_ticket_attachment_rest_data( $data, (int) $item->ID ) );
 
-		$response->set_data( $data );
 		return $response;
 	}
 
