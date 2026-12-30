@@ -79,6 +79,7 @@ $author = get_user_by( 'id', $post->post_author );
 					 * Display the original ticket's content
 					 */
 					$ticket_body = wpas_kses_ticket_content_for_display( make_clickable( apply_filters( 'the_content', $post->post_content ) ), (int) $post->post_author );
+					// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Sanitized by wpas_kses_ticket_content_for_display().
 					echo '<div class="wpas-reply-content wpas-break-words">' . $ticket_body . '</div>';
 
 					/**

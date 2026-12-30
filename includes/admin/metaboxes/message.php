@@ -20,6 +20,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 	printf(
 		'<div class="wpas-main-ticket-message" id="wpas-main-ticket-message">%s</div>',
+		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Sanitized by wpas_kses_ticket_content_for_display().
 		wpas_kses_ticket_content_for_display( apply_filters( 'the_content', $post->post_content ), (int) $post->post_author )
 	);
 

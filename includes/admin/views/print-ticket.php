@@ -67,7 +67,8 @@ if ( ! defined( 'ABSPATH' ) ) {
         </tr>
         <tr>
             <td>
-                <?php 
+                <?php
+					// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Sanitized by wpas_kses_ticket_content_for_display().
 					echo wpas_kses_ticket_content_for_display( $ticket->post_content, (int) $ticket->post_author );
                 ?>
                 <div class="wpas-print-ticket-attachments">
@@ -117,7 +118,10 @@ if ( ! defined( 'ABSPATH' ) ) {
                     </tr>
                     <tr>
                         <td>
-                            <?php echo wpas_kses_ticket_content_for_display( $reply->post_content, (int) $reply->post_author ); ?>
+                            <?php
+							// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Sanitized by wpas_kses_ticket_content_for_display().
+							echo wpas_kses_ticket_content_for_display( $reply->post_content, (int) $reply->post_author );
+							?>
                         </td>
                     </tr>
                 </table>
@@ -140,6 +144,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
                                 do_action( 'wpas_backend_reply_content_before', $reply->ID );
 
+                                // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Sanitized by wpas_kses_ticket_content_for_display().
                                 echo wpas_kses_ticket_content_for_display( $content, (int) $reply->post_author );
 
                             ?>

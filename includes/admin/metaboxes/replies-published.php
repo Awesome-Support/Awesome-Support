@@ -108,6 +108,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	 */
 	do_action( 'wpas_backend_reply_content_before', $row->ID );
 
+	// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Sanitized by wpas_kses_ticket_content_for_display().
 	echo wpas_kses_ticket_content_for_display( $content, (int) $row->post_author );
 
 	/**
