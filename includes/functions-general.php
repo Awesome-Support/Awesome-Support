@@ -798,12 +798,31 @@ add_filter( 'locale','wpas_change_locale', 10, 1 );
  * @param  string $locale Site locale
  * @return string         Possibly modified locale
  */
-function wpas_change_locale( $locale ) {    
-	
-	$wpas_locale = isset( $_GET['wpas_lang'] ) ? sanitize_text_field( wp_unslash( $_GET['wpas_lang'] ) ) : '';	
-	
-	if ( ! empty( $wpas_locale ) ) {
-		$locale = $wpas_locale;
+function wpas_change_locale( $locale ) {
+
+	if ( empty( $_GET['wpas_lang'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		return $locale;
+	}
+
+	// Only allow administrators (after pluggable/capabilities are loaded) to override locale for debugging.
+	if ( ! function_exists( 'wp_get_current_user' ) || ! function_exists( 'current_user_can' ) || ! current_user_can( 'manage_options' ) ) {
+		return $locale;
+	}
+
+	$raw_lang    = sanitize_text_field( wp_unslash( $_GET['wpas_lang'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+	$wpas_locale = function_exists( 'sanitize_locale_name' )
+		? sanitize_locale_name( $raw_lang )
+		: preg_replace( '/[^A-Za-z0-9_-]/', '', $raw_lang );
+
+	if ( empty( $wpas_locale ) || ! preg_match( '/^[A-Za-z0-9_-]+$/', $wpas_locale ) ) {
+		return $locale;
+	}
+
+	$available_locales   = function_exists( 'get_available_languages' ) ? get_available_languages() : array();
+	$available_locales[] = 'en_US';
+
+	if ( in_array( $wpas_locale, $available_locales, true ) ) {
+		return $wpas_locale;
 	}
 
 	return $locale;
