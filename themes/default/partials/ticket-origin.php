@@ -74,7 +74,7 @@ do_action( 'wpas_before_original_post' ); ?>
 				/**
 				 * Display the original ticket's content
 				 */
-				echo wp_kses(apply_filters( 'the_content', $post->post_content ),'post');
+				echo wpas_kses_ticket_content_for_display( apply_filters( 'the_content', $post->post_content ), (int) $post->post_author );
 
 				/**
 				 * wpas_original_post_content_after hook

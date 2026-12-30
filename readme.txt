@@ -296,6 +296,7 @@ There are several factors that can influence e-mail notifications delivery. Plea
 
 * Security
   * Patched unauthenticated stored cross-site scripting in ticket messages and client replies by stripping id, class and data attributes from client HTML before it is stored and displayed.
+  * Hardened ticket/reply content against plugin script controls (Magnific, Featherlight, ThickBox, reply editor, Select2): expanded strip on save/render, no thickbox class or unsafe link titles in stored HTML, safer admin-popup and admin-reply JS, display sanitizer on ticket-origin.
   * Fixed unauthenticated enumeration and download of ticket attachments through the REST API by enforcing ticket view permissions and serving files only through the gated download endpoint.
 
 = 6.4.3 =

@@ -1,6 +1,37 @@
 
 ( function($) {
         
+        /**
+         * Inline Magnific sources must be a local element id (#foo), never HTML strings.
+         *
+         * @param {string} type  win_type value.
+         * @param {*}      src   win_src / href candidate.
+         * @return {*|null}
+         */
+        function wpasMagnificSource( type, src ) {
+                if ( !src ) {
+                        return null;
+                }
+
+                if ( 'inline' === type ) {
+                        if ( 'string' !== typeof src ) {
+                                return null;
+                        }
+
+                        src = src.trim();
+
+                        if ( /<[\s\/!]/i.test( src ) ) {
+                                return null;
+                        }
+
+                        if ( !/^#[A-Za-z][\w-]*$/.test( src ) ) {
+                                return null;
+                        }
+                }
+
+                return src;
+        }
+
         $( function() {
                 
                 
@@ -60,10 +91,13 @@
                 //$('body').delegate( '.mfp_window, .wpas_win_link ', 'click', function( e) {
                 $('body').on( 'click', '.mfp_window, .wpas_win_link ', function( e) {
                         e.preventDefault();
-                        
+
+                        if ( $(this).closest('.wpas-reply-content, .wpas-main-ticket-message, #wpas-main-ticket-message').length ) {
+                                return;
+                        }
                         
                         var type = $(this).data('win_type') || 'inline';
-                        var src = $(this).data('win_src') || $(this).attr('href');
+                        var src = wpasMagnificSource( type, $(this).data('win_src') || $(this).attr('href') );
                         
                         var mainClass = $(this).data('window_class');
                         
