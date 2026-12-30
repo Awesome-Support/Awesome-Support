@@ -52,11 +52,10 @@ function wpas_filter_ticket_data( $data, $postarr ) {
 	/**
 	 * Sanitize the title of the ticket post
 	 */
-	$data['post_title'] = wp_kses_post( $data['post_title'] );
-	$data['post_title'] = sanitize_text_field( $data['post_title'] );
+	$data['post_title'] = wp_slash( sanitize_text_field( wp_kses_post( wp_unslash( $data['post_title'] ) ) ) );
 
 	/* Sanitize the data */
-	$data['post_content'] = wp_kses( $data['post_content'], wp_kses_allowed_html( 'post' ) );
+	$data['post_content'] = wp_slash( wp_kses( wp_unslash( $data['post_content'] ), wp_kses_allowed_html( 'post' ) ) );
 
 	/**
 	 * Automatically set the ticket as processing if this is the first reply.
@@ -224,7 +223,7 @@ function wpas_save_ticket( $post_id ) {
 		if ( wp_verify_nonce( $ticket_reply, 'reply_ticket' ) ) {
 
 			$user_id = $current_user->ID;
-			$content = isset( $_POST['wpas_reply'] ) ? wp_kses_post( $_POST['wpas_reply'] ) : '';
+			$content = isset( $_POST['wpas_reply'] ) ? wp_slash( wp_kses_post( wp_unslash( $_POST['wpas_reply'] ) ) ) : '';
 
 
 			$data = apply_filters( 'wpas_post_reply_admin_args', array(

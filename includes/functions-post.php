@@ -597,15 +597,18 @@ function wpas_sanitize_ticket_content_controls( $data ) {
 	}
 
 	if ( isset( $data['post_content'] ) && is_string( $data['post_content'] ) ) {
-		$author_id = isset( $data['post_author'] ) ? (int) $data['post_author'] : 0;
+		$author_id         = isset( $data['post_author'] ) ? (int) $data['post_author'] : 0;
+		$unslashed_content = wp_unslash( $data['post_content'] );
 
 		// Agents editing in wp-admin may update client-owned tickets with richer HTML.
 		if ( is_admin() && current_user_can( 'edit_ticket' ) ) {
-			$data['post_content'] = wp_kses( $data['post_content'], wp_kses_allowed_html( 'post' ) );
-			$data['post_content'] = wpas_strip_ticket_script_control_markup( $data['post_content'] );
+			$clean_content = wp_kses( $unslashed_content, wp_kses_allowed_html( 'post' ) );
+			$clean_content = wpas_strip_ticket_script_control_markup( $clean_content );
 		} else {
-			$data['post_content'] = wpas_kses_ticket_content_for_storage( $data['post_content'], $author_id );
+			$clean_content = wpas_kses_ticket_content_for_storage( $unslashed_content, $author_id );
 		}
+
+		$data['post_content'] = wp_slash( $clean_content );
 	}
 
 	return $data;
@@ -622,8 +625,8 @@ add_filter( 'the_content', 'wpas_strip_select2_control_markup', 9 );
  */
 function wpas_open_ticket( $data ) {
 		
-	$title   			= isset( $data['title'] ) ? wp_strip_all_tags( $data['title'] ) : false;
-	$content 			= isset( $data['message'] ) ? wpas_kses_user_ticket_content( $data['message'] ) : false;
+	$title   			= isset( $data['title'] ) ? wp_slash( wp_strip_all_tags( wp_unslash( $data['title'] ) ) ) : false;
+	$content 			= isset( $data['message'] ) ? wp_slash( wpas_kses_user_ticket_content( wp_unslash( $data['message'] ) ) ) : false;
 	$bypass_pre_checks  = isset( $data['bypass_pre_checks'] ) ? boolval(wp_kses( $data['bypass_pre_checks'], false ) ) : false;  // Bypass pre-submission filter checks?
 
 	/**
@@ -1325,7 +1328,7 @@ function wpas_new_reply_submission( $data ) {
 	if ( ! empty( $data['wpas_user_reply'] ) && apply_filters( 'wpas_user_can_reply_ticket', true, $parent_id ) ) {
 
 		/* Sanitize the data */
-		$data = array( 'post_content' => wpas_kses_user_ticket_content( $data['wpas_user_reply'] ) );
+		$data = array( 'post_content' => wp_slash( wpas_kses_user_ticket_content( wp_unslash( $data['wpas_user_reply'] ) ) ) );
 
 		/* Add the reply */
 		$reply_id = wpas_add_reply( $data, $parent_id );

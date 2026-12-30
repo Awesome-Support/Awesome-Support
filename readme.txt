@@ -4,7 +4,7 @@ Contributors: awesomesupport,julien731,rwkiii,elindydotcom,SiamKreative,alaca
 Tags: helpdesk,ticket system,support,tickets,support ticket
 Requires at least: 5.6
 Requires PHP: 7.4
-Tested up to: 7.1
+Tested up to: 7.2
 Stable tag: 6.4.4
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
@@ -298,6 +298,9 @@ There are several factors that can influence e-mail notifications delivery. Plea
   * Patched unauthenticated stored cross-site scripting in ticket messages and client replies by stripping id, class and data attributes from client HTML before it is stored and displayed.
   * Hardened ticket/reply content against plugin script controls (Magnific, Featherlight, ThickBox, reply editor, Select2): expanded strip on save/render, no thickbox class or unsafe link titles in stored HTML, safer admin-popup and admin-reply JS, display sanitizer on ticket-origin.
   * Fixed unauthenticated enumeration and download of ticket attachments through the REST API by enforcing ticket view permissions and serving files only through the gated download endpoint.
+
+* Fix
+  * Fixed broken links in ticket messages and replies on WordPress 7.2 caused by missing wp_unslash() before sanitization.
 
 = 6.4.3 =
 
