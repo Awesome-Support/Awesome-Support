@@ -216,6 +216,7 @@ class WPAS_Editor_Ajax {
 			die();
 		}
 
+		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Sanitized by wpas_kses_ticket_content_for_display().
 		echo wpas_kses_ticket_content_for_display( apply_filters( 'the_content', $post->post_content ), (int) $post->post_author );
 		die();
 	}

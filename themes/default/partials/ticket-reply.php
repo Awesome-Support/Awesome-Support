@@ -84,7 +84,12 @@ $user_role = ( is_object( $user ) && ! empty( $user->roles ) && is_array( $user-
 	
 			?>
 
-			<div class="wpas-reply-content wpas-break-words ticket-reply"><?php echo wpas_kses_ticket_content_for_display( force_balance_tags( $content_reply ), (int) get_the_author_meta( 'ID' ) ); ?></div>
+			<div class="wpas-reply-content wpas-break-words ticket-reply">
+				<?php
+				// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Sanitized by wpas_kses_ticket_content_for_display().
+				echo wpas_kses_ticket_content_for_display( force_balance_tags( $content_reply ), (int) get_the_author_meta( 'ID' ) );
+				?>
+			</div>
 
 			<?php
 			/**
